@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AudioLines,
   Calendar,
   FileSearch,
   Image as ImageIcon,
@@ -209,6 +210,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           >
             <MessageSquareHeart className="w-4 h-4 text-cyan-300" />
             Ask Medi AI
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('voice-assistant')}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <AudioLines className="w-4 h-4 text-[#0891B2]" />
+            AI Voice Chat
           </button>
           <button
             type="button"

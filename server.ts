@@ -19,6 +19,7 @@ import {
 } from './server/gemini.ts';
 import { detectEmergencyRedFlags, type SupportedLanguage } from './server/safety.ts';
 import { attachTelehealthSignaling, getTelehealthStats } from './server/signaling.ts';
+import { attachLiveVoiceBridge, getLiveVoiceStats } from './server/liveVoice.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -206,6 +207,10 @@ app.get('/api/health', (_req, res) => {
     uptimeSeconds: Math.floor(process.uptime()),
     stats: serverStats,
     telehealth: getTelehealthStats(),
+    liveVoice: {
+      model: 'gemini-4-live',
+      ...getLiveVoiceStats(),
+    },
   });
 });
 
@@ -550,6 +555,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 async function startServer() {
   const httpServer = http.createServer(app);
   attachTelehealthSignaling(httpServer, app);
+  attachLiveVoiceBridge(httpServer);
 
   if (isProduction) {
     const distPath = path.resolve(__dirname, 'dist');

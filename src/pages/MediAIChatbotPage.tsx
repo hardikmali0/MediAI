@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AudioLines,
   BookmarkCheck,
   BookmarkPlus,
   Loader2,
@@ -218,6 +219,15 @@ export const MediAIChatbotPage: React.FC<MediAIChatbotPageProps> = ({ onNavigate
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('voice-assistant')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0B1F3A] bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <AudioLines className="w-3.5 h-3.5 text-[#0891B2]" />
+            Live AI Voice Chat
+          </button>
+
           <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"

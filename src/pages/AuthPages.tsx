@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { useAuth } from '../context/AuthContext';
 import type { PageRoute } from '../types/medical';
 import { MediAILogo } from '../components/MediAILogo';
@@ -19,26 +31,44 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
   const [consentChecked, setConsentChecked] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     setView(mode);
     setError(null);
+    setUnauthorizedDomain(null);
     setSuccessMsg(null);
   }, [mode]);
 
   const formatFirebaseAuthError = (err: unknown): string => {
     const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('auth/operation-not-allowed')) {
-      return 'Email/Password sign-in is not yet enabled in your Firebase Console (Authentication → Sign-in method → Email/Password). You can use "Continue with Google" immediately below, or enable Email/Password in Firebase Console.';
+    if (msg.includes('auth/unauthorized-domain')) {
+      const host = window.location.hostname || window.location.host;
+      setUnauthorizedDomain(host);
+      return `This domain (${host}) is not yet listed in your Firebase project's Authorized Domains for Google Sign-In.`;
     }
-    if (msg.includes('auth/popup-closed-by-user')) {
+    if (msg.includes('auth/operation-not-allowed')) {
+      return 'Email/Password sign-in is not yet enabled in your Firebase Console (Authentication → Sign-in method → Email/Password). You can use "Continue with Google" immediately above, or enable Email/Password in Firebase Console.';
+    }
+    if (msg.includes('auth/popup-blocked')) {
+      return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and click "Continue with Google" again.';
+    }
+    if (msg.includes('auth/popup-closed-by-user') || msg.includes('auth/cancelled-popup-request')) {
       return 'Google sign-in popup was closed before completion. Please try again.';
+    }
+    if (msg.includes('auth/network-request-failed')) {
+      return 'Network error while reaching Firebase Authentication. Please check your internet connection and retry.';
     }
     if (msg.includes('auth/email-already-in-use')) {
       return 'An account with this email already exists. Please sign in instead.';
     }
-    if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password')) {
+    if (
+      msg.includes('auth/invalid-credential') ||
+      msg.includes('auth/wrong-password') ||
+      msg.includes('auth/user-not-found')
+    ) {
       return 'Incorrect email or password. Please verify your credentials or reset your password.';
     }
     if (msg.includes('auth/weak-password')) {
@@ -47,8 +77,19 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
     return msg;
   };
 
+  const handleCopyDomain = async (domain: string) => {
+    try {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 2200);
+    } catch {
+      // Ignore if clipboard API restricted
+    }
+  };
+
   const handleGoogleAuth = async () => {
     setError(null);
+    setUnauthorizedDomain(null);
     setSuccessMsg(null);
     setLoading(true);
     try {
@@ -64,6 +105,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setUnauthorizedDomain(null);
     setSuccessMsg(null);
 
     if (view === 'forgot') {
@@ -129,6 +171,8 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
     }
   };
 
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between p-4 sm:p-6">
       <div className="max-w-6xl w-full mx-auto pt-2">
@@ -161,10 +205,70 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
           </p>
         </div>
 
-        {error && (
-          <div className="mb-5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
-            {error}
+        {unauthorizedDomain ? (
+          <div className="mb-5 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-3">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">Authorize this domain in Firebase</p>
+                <p className="text-amber-900 leading-relaxed">
+                  Google Sign-In requires the current app domain to be listed under{' '}
+                  <strong>Authentication → Settings → Authorized domains</strong> in your Firebase project (
+                  <span className="font-mono">{firebaseConfig.projectId}</span>).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-2">
+              <code className="text-[11px] font-mono text-slate-900 truncate">
+                {unauthorizedDomain}
+              </code>
+              <button
+                type="button"
+                onClick={() => handleCopyDomain(unauthorizedDomain)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 rounded-md shrink-0"
+              >
+                {copiedDomain ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-600" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <a
+                href={firebaseAuthSettingsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-[#0B1F3A] hover:bg-[#13315C] rounded-lg"
+              >
+                Open Firebase Auth Settings
+                <ExternalLink className="w-3 h-3" />
+              </a>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleAuth}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry Sign-In
+              </button>
+            </div>
           </div>
+        ) : (
+          error && (
+            <div className="mb-5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed">
+              {error}
+            </div>
+          )
         )}
 
         {successMsg && (
