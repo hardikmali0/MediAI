@@ -1,0 +1,292 @@
+{
+  "entities": {
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Non-PII account directory entry for RBAC and admin usage overview without exposing private patient medical records.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["patient", "admin"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "hinglish"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "aiRequestCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "preferredLanguage", "accountStatus", "aiRequestCount", "createdAt", "updatedAt"]
+    },
+    "PatientProfile": {
+      "title": "PatientProfile",
+      "description": "Private patient medical profile isolated strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "dateOfBirth": { "type": "string", "maxLength": 20 },
+        "age": { "type": "integer" },
+        "gender": { "type": "string", "maxLength": 40 },
+        "heightCm": { "type": "number" },
+        "weightKg": { "type": "number" },
+        "bloodGroup": { "type": "string", "maxLength": 12 },
+        "existingConditions": { "type": "string", "maxLength": 1500 },
+        "knownAllergies": { "type": "string", "maxLength": 1500 },
+        "currentMedications": { "type": "string", "maxLength": 1500 },
+        "previousSurgeries": { "type": "string", "maxLength": 1500 },
+        "familyHistory": { "type": "string", "maxLength": 1500 },
+        "emergencyContactName": { "type": "string", "maxLength": 120 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 30 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "hinglish"] },
+        "dataConsentAccepted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "preferredLanguage", "dataConsentAccepted", "createdAt", "updatedAt"]
+    },
+    "Consultation": {
+      "title": "Consultation",
+      "description": "Saved Medi AI chat or voice consultation history owned strictly by the patient.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mode": { "type": "string", "enum": ["chat", "voice"] },
+        "language": { "type": "string", "enum": ["en", "hi", "hinglish"] },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "riskLevel": { "type": "string", "enum": ["low", "moderate", "urgent", "emergency"] },
+        "specialist": { "type": "string", "maxLength": 120 },
+        "messages": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "mode", "language", "summary", "riskLevel", "specialist", "messages", "createdAt", "updatedAt"]
+    },
+    "ClinicalAnalysis": {
+      "title": "ClinicalAnalysis",
+      "description": "Saved multimodal AI analysis (image, video, report, or symptom assessment) without storing raw binary blobs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "analysisType": { "type": "string", "enum": ["image", "video", "report", "symptom"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "language": { "type": "string", "enum": ["en", "hi", "hinglish"] },
+        "userNotes": { "type": "string", "maxLength": 2000 },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "observations": { "type": "string", "maxLength": 4000 },
+        "possibleExplanations": { "type": "string", "maxLength": 4000 },
+        "warningSigns": { "type": "string", "maxLength": 2500 },
+        "nextSteps": { "type": "string", "maxLength": 2500 },
+        "specialist": { "type": "string", "maxLength": 120 },
+        "riskLevel": { "type": "string", "enum": ["low", "moderate", "urgent", "emergency"] },
+        "limitations": { "type": "string", "maxLength": 2000 },
+        "structuredRows": { "type": "array" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "analysisType", "category", "title", "language", "summary", "observations", "possibleExplanations", "warningSigns", "nextSteps", "specialist", "riskLevel", "limitations", "createdAt"]
+    },
+    "MedicalRecord": {
+      "title": "MedicalRecord",
+      "description": "Personal medical document metadata, prescription note, or consultation entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "recordType": { "type": "string", "enum": ["prescription", "lab_report", "ai_analysis", "doctor_note", "allergy_record", "surgery_record"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "providerName": { "type": "string", "maxLength": 120 },
+        "recordDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "recordType", "category", "recordDate", "notes", "createdAt", "updatedAt"]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "Patient medication schedule, reminder time, and AI educational info.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "frequency": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reminderTime": { "type": "string", "maxLength": 20 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "prescribingDoctor": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "completed", "paused"] },
+        "aiEducationSummary": { "type": "string", "maxLength": 4000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "dosage", "frequency", "status", "createdAt", "updatedAt"]
+    },
+    "HealthMetric": {
+      "title": "HealthMetric",
+      "description": "Patient-entered physiological metric reading.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "metricType": { "type": "string", "enum": ["blood_pressure", "heart_rate", "blood_glucose", "weight", "bmi", "oxygen_saturation"] },
+        "valuePrimary": { "type": "number" },
+        "valueSecondary": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "recordedAt": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "metricType", "valuePrimary", "unit", "recordedAt", "createdAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled healthcare appointment booked or logged by the patient.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "clinicName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "consultationType": { "type": "string", "enum": ["in_person", "video", "phone"] },
+        "appointmentDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "appointmentTime": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isSampleDirectory": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "doctorName", "specialty", "clinicName", "city", "consultationType", "appointmentDate", "appointmentTime", "status", "isSampleDirectory", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and data-access audit trail.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "resourceType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["success", "blocked", "error"] },
+        "details": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "resourceType", "status", "details", "createdAt"]
+    },
+    "AIUsageEvent": {
+      "title": "AIUsageEvent",
+      "description": "Non-PII telemetry event recording AI module utilization and errors for admin monitoring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "feature": { "type": "string", "enum": ["chat", "image", "video", "report", "symptom", "medication", "voice"] },
+        "language": { "type": "string", "enum": ["en", "hi", "hinglish"] },
+        "status": { "type": "string", "enum": ["success", "error", "emergency_triggered"] },
+        "latencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "feature", "language", "status", "latencyMs", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket managed by patients and administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["technical", "privacy", "medical_safety", "account"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "subject", "category", "message", "status", "adminReply", "createdAt", "updatedAt"]
+    },
+    "SystemContent": {
+      "title": "SystemContent",
+      "description": "Admin-managed medical safety notices and educational guidance.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["safety_notice", "health_guide", "policy_update"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "body", "published", "updatedBy", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit RBAC registry of authorized administrators.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/userDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Non-PII user account directory for RBAC and aggregate admin statistics."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PatientProfile" },
+      "description": "Strictly private patient medical profile (PII/PHI) accessible only by the owning patient."
+    },
+    "/users/{userId}/consultations/{consultationId}": {
+      "schema": { "$ref": "#/entities/Consultation" },
+      "description": "Private patient AI chat and voice consultation history."
+    },
+    "/users/{userId}/analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/ClinicalAnalysis" },
+      "description": "Private patient multimodal AI image, video, report, and symptom analyses."
+    },
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/MedicalRecord" },
+      "description": "Private patient medical records, prescriptions, and clinical notes."
+    },
+    "/users/{userId}/medications/{medicationId}": {
+      "schema": { "$ref": "#/entities/Medication" },
+      "description": "Private patient medication schedule and reminders."
+    },
+    "/users/{userId}/metrics/{metricId}": {
+      "schema": { "$ref": "#/entities/HealthMetric" },
+      "description": "Private patient physiological metrics entered by the user."
+    },
+    "/users/{userId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Private patient doctor appointments."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable security and data-access audit log."
+    },
+    "/aiUsageEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AIUsageEvent" },
+      "description": "Non-PII AI usage and error monitoring events."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Patient support tickets and administrator replies."
+    },
+    "/systemContent/{docId}": {
+      "schema": { "$ref": "#/entities/SystemContent" },
+      "description": "Admin-managed health guidance and safety announcements."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted RBAC registry of platform administrators."
+    }
+  }
+}

@@ -1,0 +1,770 @@
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  CORE_MEDICAL_SAFETY_SYSTEM_PROMPT,
+  getLanguageDirective,
+  type SupportedLanguage,
+} from './safety.ts';
+
+const GEMINI_MODEL = 'gemini-4-hydrogen';
+const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+
+function getApiKey(): string {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key || key === 'MY_GEMINI_API_KEY') {
+    throw new Error(
+      'GEMINI_API_KEY is not configured on the server. Please configure it in Settings > Secrets.'
+    );
+  }
+  return key;
+}
+
+let cachedAi: GoogleGenAI | null = null;
+let cachedTtsAi: GoogleGenAI | null = null;
+
+export function getAiClient(): GoogleGenAI {
+  const apiKey = getApiKey();
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAi;
+}
+
+export function getTtsClient(): GoogleGenAI {
+  const apiKey = getApiKey();
+  if (!cachedTtsAi) {
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
+
+export function isGeminiConfigured(): boolean {
+  const key = process.env.GEMINI_API_KEY;
+  return Boolean(key && key !== 'MY_GEMINI_API_KEY' && key.trim().length > 10);
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('400') ||
+        msg.includes('403')
+      ) {
+        throw err;
+      }
+      if (attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface ChatTurnInput {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatAnalysisOutput {
+  medicalAssessment: string;
+  symptomsIdentified: string[];
+  possibleCauses: string[];
+  riskAssessment: string;
+  riskLevel: 'low' | 'moderate' | 'urgent' | 'emergency';
+  recommendedNextSteps: string[];
+  medicalSpecialist: string;
+  importantWarning: string;
+  followUpQuestions: string[];
+  disclaimer: string;
+}
+
+export async function runMedicalChat(params: {
+  message: string;
+  history: ChatTurnInput[];
+  language: SupportedLanguage;
+  patientContext?: string;
+}): Promise<ChatAnalysisOutput> {
+  const ai = getAiClient();
+  const historyText = params.history
+    .slice(-8)
+    .map((h) => `${h.role === 'user' ? 'Patient' : 'Medi AI'}: ${h.content}`)
+    .join('\n');
+
+  const prompt = [
+    params.patientContext ? `Patient background (shared with user consent): ${params.patientContext}` : '',
+    historyText ? `Recent conversation:\n${historyText}` : '',
+    `Current patient question/message:\n${params.message}`,
+    'Respond strictly using the JSON schema provided. Ask 2-3 helpful clarifying follow-up questions.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            medicalAssessment: {
+              type: Type.STRING,
+              description: 'Preliminary educational explanation based on the patient message.',
+            },
+            symptomsIdentified: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'List of symptoms mentioned by the patient (or empty array if general question).',
+            },
+            possibleCauses: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Possible explanations without claiming a definitive diagnosis.',
+            },
+            riskAssessment: {
+              type: Type.STRING,
+              description: 'Explanation of concern level (low, moderate, urgent) and clinical uncertainty.',
+            },
+            riskLevel: {
+              type: Type.STRING,
+              description: 'One of: low, moderate, urgent, emergency.',
+            },
+            recommendedNextSteps: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Safe, evidence-based general next steps.',
+            },
+            medicalSpecialist: {
+              type: Type.STRING,
+              description: 'Appropriate medical specialty to consult when relevant.',
+            },
+            importantWarning: {
+              type: Type.STRING,
+              description: 'Red-flag symptoms that require urgent/emergency medical attention (mentioning 112 for India).',
+            },
+            followUpQuestions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '2-3 relevant follow-up questions to better understand context.',
+            },
+            disclaimer: {
+              type: Type.STRING,
+              description: 'Clear non-diagnostic medical disclaimer in the chosen language.',
+            },
+          },
+          required: [
+            'medicalAssessment',
+            'symptomsIdentified',
+            'possibleCauses',
+            'riskAssessment',
+            'riskLevel',
+            'recommendedNextSteps',
+            'medicalSpecialist',
+            'importantWarning',
+            'followUpQuestions',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<ChatAnalysisOutput>(response.text, {
+    medicalAssessment: response.text || 'Unable to generate a structured response.',
+    symptomsIdentified: [],
+    possibleCauses: [],
+    riskAssessment: 'Unable to determine concern level automatically; consult a doctor.',
+    riskLevel: 'moderate',
+    recommendedNextSteps: ['Consult a licensed healthcare professional for clinical evaluation.'],
+    medicalSpecialist: 'General Physician',
+    importantWarning: 'If symptoms worsen rapidly or feel severe, seek emergency care (112 in India).',
+    followUpQuestions: [],
+    disclaimer: 'MediAI provides preliminary health education only and does not replace a licensed doctor.',
+  });
+
+  if (!['low', 'moderate', 'urgent', 'emergency'].includes(parsed.riskLevel)) {
+    parsed.riskLevel = 'moderate';
+  }
+  return parsed;
+}
+
+export interface SymptomAssessmentOutput {
+  summary: string;
+  symptomsReported: string[];
+  possibleExplanations: string[];
+  riskIndicators: string[];
+  riskLevel: 'low' | 'moderate' | 'urgent' | 'emergency';
+  attentionLevel: string;
+  recommendedSpecialist: string;
+  doctorQuestions: string[];
+  nextSteps: string[];
+  warningSigns: string;
+  limitations: string;
+  disclaimer: string;
+}
+
+export async function runSymptomAssessment(params: {
+  symptoms: string[];
+  freeText: string;
+  onset: string;
+  severity: string;
+  progression: string;
+  frequency: string;
+  associatedSymptoms: string;
+  medicalHistory: string;
+  language: SupportedLanguage;
+}): Promise<SymptomAssessmentOutput> {
+  const ai = getAiClient();
+  const prompt = `Patient Symptom Intake:
+- Selected symptoms: ${params.symptoms.join(', ') || 'None selected'}
+- Additional description: ${params.freeText || 'None provided'}
+- Onset / duration: ${params.onset || 'Not specified'}
+- Severity: ${params.severity || 'Not specified'}
+- Progression (getting worse/better/stable): ${params.progression || 'Not specified'}
+- Pattern (continuous/occasional): ${params.frequency || 'Not specified'}
+- Associated symptoms: ${params.associatedSymptoms || 'None reported'}
+- Relevant medical history: ${params.medicalHistory || 'None provided'}
+
+Provide a conservative preliminary symptom assessment following strict clinical safety principles.`;
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\nUse conservative triage guidance. Never claim certainty or rule out serious conditions.\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            symptomsReported: { type: Type.ARRAY, items: { type: Type.STRING } },
+            possibleExplanations: { type: Type.ARRAY, items: { type: Type.STRING } },
+            riskIndicators: { type: Type.ARRAY, items: { type: Type.STRING } },
+            riskLevel: { type: Type.STRING },
+            attentionLevel: { type: Type.STRING },
+            recommendedSpecialist: { type: Type.STRING },
+            doctorQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            nextSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+            warningSigns: { type: Type.STRING },
+            limitations: { type: Type.STRING },
+            disclaimer: { type: Type.STRING },
+          },
+          required: [
+            'summary',
+            'symptomsReported',
+            'possibleExplanations',
+            'riskIndicators',
+            'riskLevel',
+            'attentionLevel',
+            'recommendedSpecialist',
+            'doctorQuestions',
+            'nextSteps',
+            'warningSigns',
+            'limitations',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<SymptomAssessmentOutput>(response.text, {
+    summary: response.text || 'Assessment generated.',
+    symptomsReported: params.symptoms,
+    possibleExplanations: [],
+    riskIndicators: [],
+    riskLevel: 'moderate',
+    attentionLevel: 'Consult a healthcare professional for evaluation.',
+    recommendedSpecialist: 'General Physician',
+    doctorQuestions: [],
+    nextSteps: [],
+    warningSigns: 'Seek immediate emergency care (112 in India) if severe symptoms occur.',
+    limitations: 'Preliminary AI intake cannot perform physical exams or diagnostic tests.',
+    disclaimer: 'Not a medical diagnosis.',
+  });
+
+  if (!['low', 'moderate', 'urgent', 'emergency'].includes(parsed.riskLevel)) {
+    parsed.riskLevel = 'moderate';
+  }
+  return parsed;
+}
+
+export interface MultimodalAnalysisOutput {
+  summary: string;
+  observations: string;
+  possibleExplanations: string;
+  limitations: string;
+  warningSigns: string;
+  nextSteps: string;
+  specialist: string;
+  riskLevel: 'low' | 'moderate' | 'urgent' | 'emergency';
+  disclaimer: string;
+}
+
+export async function runMedicalImageAnalysis(params: {
+  base64Data: string;
+  mimeType: string;
+  category: string;
+  symptoms: string;
+  history: string;
+  language: SupportedLanguage;
+}): Promise<MultimodalAnalysisOutput> {
+  const ai = getAiClient();
+
+  const categoryInstructions: Record<string, string> = {
+    skin: 'Category: Skin photograph. Describe visible surface features (redness, swelling, rash pattern, discoloration, acne, visible irritation, wound/lesion traits). NEVER diagnose skin cancer or dermatologic disease conclusively. Recommend dermatological evaluation when appropriate.',
+    xray: 'Category: X-ray image (chest, bone, or joint). Describe visible anatomical structures and areas that may warrant professional radiological review. NEVER declare an X-ray clinically normal or definitively abnormal.',
+    mri: 'Category: MRI scan image. Provide preliminary visual description of visible anatomical planes/structures where recognizable, and strongly warn that MRI interpretation requires a qualified radiologist reviewing the full multi-slice series and clinical history.',
+    ct: 'Category: CT scan image. Describe visible anatomical structures and any notable visual asymmetries requiring formal radiology review. Never provide clinical clearance.',
+    eye: 'Category: External eye photograph. Describe visible external features such as conjunctival redness, swelling, discharge, or lid irritation. NEVER claim to diagnose retinal or internal ocular disease from an ordinary photograph.',
+    wound: 'Category: Wound photograph. Describe visible wound edges, surrounding redness, swelling, exudate/discharge, or discoloration. Clearly highlight infection warning signs (spreading redness, warmth, pus, fever, worsening pain) and recommend timely medical evaluation.',
+  };
+
+  const prompt = `${categoryInstructions[params.category] || 'Category: Medical image.'}
+Patient-reported symptoms: ${params.symptoms || 'None provided'}
+Relevant medical history: ${params.history || 'None provided'}
+
+CRITICAL CONSTRAINTS:
+- NEVER output invented diagnostic accuracy percentages or numeric confidence scores.
+- Separate neutral visual observations from possible interpretations.
+- Explicitly note image-quality, lighting, angle, single-frame, and missing-clinical-exam limitations.
+- If the uploaded image does not appear to be a clear medical/clinical image for this category, state that transparently in observations and limitations.`;
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: {
+        parts: [
+          { inlineData: { mimeType: params.mimeType, data: params.base64Data } },
+          { text: prompt },
+        ],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            observations: { type: Type.STRING },
+            possibleExplanations: { type: Type.STRING },
+            limitations: { type: Type.STRING },
+            warningSigns: { type: Type.STRING },
+            nextSteps: { type: Type.STRING },
+            specialist: { type: Type.STRING },
+            riskLevel: { type: Type.STRING },
+            disclaimer: { type: Type.STRING },
+          },
+          required: [
+            'summary',
+            'observations',
+            'possibleExplanations',
+            'limitations',
+            'warningSigns',
+            'nextSteps',
+            'specialist',
+            'riskLevel',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
+    summary: response.text || 'Image review completed.',
+    observations: 'Unable to parse structured observations.',
+    possibleExplanations: 'Consult a qualified clinician for visual interpretation.',
+    limitations: 'Single 2D image cannot substitute for clinical examination or radiology review.',
+    warningSigns: 'Seek prompt care if symptoms rapidly worsen.',
+    nextSteps: 'Share this image with a licensed healthcare professional.',
+    specialist: 'General Physician',
+    riskLevel: 'moderate',
+    disclaimer: 'Preliminary AI visual observation only — not a medical diagnosis.',
+  });
+
+  if (!['low', 'moderate', 'urgent', 'emergency'].includes(parsed.riskLevel)) {
+    parsed.riskLevel = 'moderate';
+  }
+  return parsed;
+}
+
+export async function runMedicalVideoAnalysis(params: {
+  frames: Array<{ mimeType: string; data: string }>;
+  category: string;
+  symptoms: string;
+  language: SupportedLanguage;
+}): Promise<MultimodalAnalysisOutput> {
+  const ai = getAiClient();
+
+  const prompt = `Video-Based Medical Observation Request
+Assessment focus: ${params.category}
+Number of sequential representative video frames provided: ${params.frames.length}
+Patient-reported symptoms & context: ${params.symptoms || 'None provided'}
+
+CRITICAL CONSTRAINTS:
+- Describe ONLY externally observable motion, posture, alignment, skin/swelling changes, or visible repetitive movement across the frames.
+- NEVER claim to detect every medical condition or infer internal organ/neurological diagnoses from external video.
+- Explicitly explain limitations caused by lighting, camera angle, frame rate, video resolution, and absence of physical examination.
+- NEVER provide emergency clearance based on video analysis.
+- NEVER output invented confidence percentages.`;
+
+  const parts = [
+    ...params.frames.map((frame) => ({
+      inlineData: { mimeType: frame.mimeType, data: frame.data },
+    })),
+    { text: prompt },
+  ];
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: { parts },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            observations: { type: Type.STRING },
+            possibleExplanations: { type: Type.STRING },
+            limitations: { type: Type.STRING },
+            warningSigns: { type: Type.STRING },
+            nextSteps: { type: Type.STRING },
+            specialist: { type: Type.STRING },
+            riskLevel: { type: Type.STRING },
+            disclaimer: { type: Type.STRING },
+          },
+          required: [
+            'summary',
+            'observations',
+            'possibleExplanations',
+            'limitations',
+            'warningSigns',
+            'nextSteps',
+            'specialist',
+            'riskLevel',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
+    summary: response.text || 'Video frame observation completed.',
+    observations: 'Unable to parse structured observations.',
+    possibleExplanations: 'Consult a clinician for movement or visual assessment.',
+    limitations: 'Video frame analysis is limited by lighting, angle, frame sampling, and lack of physical exam.',
+    warningSigns: 'Seek immediate emergency care (112 in India) for sudden weakness, falls, or acute distress.',
+    nextSteps: 'Discuss this video with an appropriate licensed specialist.',
+    specialist: 'General Physician',
+    riskLevel: 'moderate',
+    disclaimer: 'Preliminary AI video observation only — never emergency clearance or clinical diagnosis.',
+  });
+
+  if (!['low', 'moderate', 'urgent', 'emergency'].includes(parsed.riskLevel)) {
+    parsed.riskLevel = 'moderate';
+  }
+  return parsed;
+}
+
+export interface ReportTableRow {
+  testName: string;
+  patientValue: string;
+  referenceRange: string;
+  reportStatus: 'Normal' | 'High' | 'Low' | 'Borderline' | 'Not Stated';
+  explanation: string;
+}
+
+export interface MedicalReportOutput {
+  summary: string;
+  reportCategory: string;
+  structuredRows: ReportTableRow[];
+  abnormalHighlights: string;
+  missingOrUnreadable: string;
+  possibleExplanations: string;
+  warningSigns: string;
+  nextSteps: string;
+  specialist: string;
+  riskLevel: 'low' | 'moderate' | 'urgent' | 'emergency';
+  disclaimer: string;
+}
+
+export async function runMedicalReportAnalysis(params: {
+  base64Data: string;
+  mimeType: string;
+  reportType: string;
+  notes: string;
+  language: SupportedLanguage;
+}): Promise<MedicalReportOutput> {
+  const ai = getAiClient();
+
+  const prompt = `Medical Document & Laboratory Report Analysis Request
+User-selected report type: ${params.reportType || 'General Medical Document'}
+Patient notes: ${params.notes || 'None provided'}
+
+INSTRUCTIONS:
+1. Carefully read and extract all readable laboratory tests, measured values, units, and printed laboratory reference ranges from the uploaded document/image.
+2. NEVER invent missing reference ranges! If a reference range is not printed on the report, write "Not printed on report" for referenceRange and "Not Stated" for reportStatus.
+3. Highlight values explicitly marked High or Low by the laboratory.
+4. Explain medical terms and what abnormal values may generally indicate in simple language.
+5. Clearly list any blurry, missing, or unreadable sections in missingOrUnreadable.
+6. Emphasize that lab values must always be interpreted alongside symptoms, medical history, and a licensed doctor's clinical judgment.`;
+
+  const contentPart =
+    params.mimeType === 'text/plain'
+      ? { text: `Uploaded Report Text:\n${Buffer.from(params.base64Data, 'base64').toString('utf8')}` }
+      : { inlineData: { mimeType: params.mimeType, data: params.base64Data } };
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: {
+        parts: [contentPart, { text: prompt }],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            reportCategory: { type: Type.STRING },
+            structuredRows: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  testName: { type: Type.STRING },
+                  patientValue: { type: Type.STRING },
+                  referenceRange: { type: Type.STRING },
+                  reportStatus: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                },
+                required: ['testName', 'patientValue', 'referenceRange', 'reportStatus', 'explanation'],
+              },
+            },
+            abnormalHighlights: { type: Type.STRING },
+            missingOrUnreadable: { type: Type.STRING },
+            possibleExplanations: { type: Type.STRING },
+            warningSigns: { type: Type.STRING },
+            nextSteps: { type: Type.STRING },
+            specialist: { type: Type.STRING },
+            riskLevel: { type: Type.STRING },
+            disclaimer: { type: Type.STRING },
+          },
+          required: [
+            'summary',
+            'reportCategory',
+            'structuredRows',
+            'abnormalHighlights',
+            'missingOrUnreadable',
+            'possibleExplanations',
+            'warningSigns',
+            'nextSteps',
+            'specialist',
+            'riskLevel',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<MedicalReportOutput>(response.text, {
+    summary: response.text || 'Report analyzed.',
+    reportCategory: params.reportType || 'Medical Report',
+    structuredRows: [],
+    abnormalHighlights: 'No structured values extracted.',
+    missingOrUnreadable: 'Document structure could not be fully parsed.',
+    possibleExplanations: 'Review full report with your ordering physician.',
+    warningSigns: 'Seek prompt care for critically abnormal lab findings or acute symptoms.',
+    nextSteps: 'Discuss every lab result with your doctor.',
+    specialist: 'General Physician',
+    riskLevel: 'moderate',
+    disclaimer: 'AI report explanation is educational only and must be reviewed by a licensed clinician.',
+  });
+
+  if (!['low', 'moderate', 'urgent', 'emergency'].includes(parsed.riskLevel)) {
+    parsed.riskLevel = 'moderate';
+  }
+  return parsed;
+}
+
+export interface MedicationEducationOutput {
+  medicationName: string;
+  purpose: string;
+  commonSideEffects: string[];
+  commonPrecautions: string[];
+  interactionsToReview: string[];
+  whenToSeekCare: string;
+  disclaimer: string;
+}
+
+export async function runMedicationEducation(params: {
+  medicationName: string;
+  dosage?: string;
+  language: SupportedLanguage;
+}): Promise<MedicationEducationOutput> {
+  const ai = getAiClient();
+  const prompt = `Provide general, patient-friendly educational information about the medicine: "${params.medicationName}"${params.dosage ? ` (user noted dosage on their prescription: ${params.dosage})` : ''}.
+
+STRICT RULES:
+- Clearly state general purpose, common side effects, common precautions, and important interaction categories that require pharmacist or doctor review.
+- NEVER prescribe, adjust, substitute, or recommend stopping any dosage.
+- Clearly distinguish this AI-generated educational overview from the user's actual prescription.`;
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            medicationName: { type: Type.STRING },
+            purpose: { type: Type.STRING },
+            commonSideEffects: { type: Type.ARRAY, items: { type: Type.STRING } },
+            commonPrecautions: { type: Type.ARRAY, items: { type: Type.STRING } },
+            interactionsToReview: { type: Type.ARRAY, items: { type: Type.STRING } },
+            whenToSeekCare: { type: Type.STRING },
+            disclaimer: { type: Type.STRING },
+          },
+          required: [
+            'medicationName',
+            'purpose',
+            'commonSideEffects',
+            'commonPrecautions',
+            'interactionsToReview',
+            'whenToSeekCare',
+            'disclaimer',
+          ],
+        },
+      },
+    })
+  );
+
+  return safeJsonParse<MedicationEducationOutput>(response.text, {
+    medicationName: params.medicationName,
+    purpose: 'General medication reference unavailable; please consult your pharmacist.',
+    commonSideEffects: [],
+    commonPrecautions: ['Follow the exact instructions written by your prescribing doctor.'],
+    interactionsToReview: ['Ask a pharmacist to check interactions with your current medicines and supplements.'],
+    whenToSeekCare: 'Seek urgent care for signs of allergic reaction such as swelling, hives, or difficulty breathing.',
+    disclaimer: 'AI educational summary only — never change or stop a prescribed medicine without consulting your doctor.',
+  });
+}
+
+export async function runGeminiTts(params: {
+  text: string;
+  language: SupportedLanguage;
+}): Promise<string | null> {
+  const ttsAi = getTtsClient();
+  const clipped = params.text.slice(0, 1200);
+  const style =
+    params.language === 'hi'
+      ? 'Calm, warm, clear Indian healthcare assistant speaking natural Hindi'
+      : params.language === 'hinglish'
+      ? 'Calm, reassuring Indian healthcare assistant speaking clear Hinglish'
+      : 'Calm, empathetic, clear medical assistant speaking plain English';
+
+  const response = await withRetry(() =>
+    ttsAi.models.generateContent({
+      model: TTS_MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: clipped,
+              speechMetadata: { style },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' },
+          },
+        },
+      },
+    })
+  );
+
+  return response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data ?? null;
+}
+
+export async function runGeminiTranscribe(params: {
+  base64Data: string;
+  mimeType: string;
+  language: SupportedLanguage;
+}): Promise<string> {
+  const ai = getAiClient();
+  const langHint =
+    params.language === 'hi'
+      ? 'Transcribe this spoken medical question accurately in Hindi (Devanagari script).'
+      : params.language === 'hinglish'
+      ? 'Transcribe this spoken medical question accurately in Hinglish (Roman script).'
+      : 'Transcribe this spoken medical question accurately in English (supporting Indian English accents).';
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: TRANSCRIBE_MODEL,
+      contents: {
+        parts: [
+          { inlineData: { mimeType: params.mimeType, data: params.base64Data } },
+          { text: langHint },
+        ],
+      },
+    })
+  );
+
+  return (response.text || '').trim();
+}

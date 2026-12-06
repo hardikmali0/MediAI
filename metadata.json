@@ -1,0 +1,6 @@
+{
+  "name": "MediAI",
+  "description": "Intelligent Healthcare. Better Decisions. Healthier Lives. AI-powered multimodal medical assistance platform for symptom assessment, medical report analysis, imaging observations, and personal health records.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
