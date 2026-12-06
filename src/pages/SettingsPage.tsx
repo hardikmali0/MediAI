@@ -6,9 +6,14 @@ import { LANGUAGE_LABELS } from '../lib/i18n';
 import type { SupportedLanguage, SupportTicketItem } from '../types/medical';
 
 export const SettingsPage: React.FC = () => {
-  const { user, profile, language, setLanguage, requestPasswordReset } = useAuth();
+  const { user, profile, language, setLanguage, requestPasswordReset, completePasswordReset } =
+    useAuth();
   const [resetSent, setResetSent] = useState(false);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   // Support ticket form
   const [subject, setSubject] = useState('');
@@ -21,11 +26,34 @@ export const SettingsPage: React.FC = () => {
   const handlePasswordReset = async () => {
     if (!user?.email) return;
     setResetError(null);
+    setResetMessage(null);
+    setResetting(true);
     try {
-      await requestPasswordReset(user.email);
+      const res = await requestPasswordReset(user.email);
       setResetSent(true);
+      setResetMessage(res.message);
     } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Unable to send password reset email.');
+      setResetError(err instanceof Error ? err.message : 'Unable to send password reset code.');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleCompleteReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    setResetError(null);
+    setResetting(true);
+    try {
+      const res = await completePasswordReset(user.email, resetCode, newPassword);
+      setResetSent(false);
+      setResetCode('');
+      setNewPassword('');
+      setResetMessage(res.message);
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -114,9 +142,9 @@ export const SettingsPage: React.FC = () => {
                 </strong>
               </p>
             </div>
-            {resetSent && (
+            {resetMessage && (
               <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">
-                Password reset email sent to {user?.email}.
+                {resetMessage}
               </p>
             )}
             {resetError && (
@@ -124,13 +152,45 @@ export const SettingsPage: React.FC = () => {
                 {resetError}
               </p>
             )}
-            <button
-              type="button"
-              onClick={handlePasswordReset}
-              className="px-4 py-2 text-xs font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 rounded-lg"
-            >
-              Send Password Reset Email
-            </button>
+            {resetSent ? (
+              <form onSubmit={handleCompleteReset} className="space-y-2.5 pt-1">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6-digit code from email"
+                  className="w-full px-3 py-2 text-xs font-mono tracking-widest border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="password"
+                  minLength={6}
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (min 6 characters)"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  disabled={resetting}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0891B2] hover:bg-[#0E7490] disabled:opacity-50 rounded-lg"
+                >
+                  {resetting ? 'Updating...' : 'Update Password'}
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handlePasswordReset}
+                className="px-4 py-2 text-xs font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg"
+              >
+                {resetting ? 'Sending...' : 'Send Password Reset Code'}
+              </button>
+            )}
           </div>
         </div>
 

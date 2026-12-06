@@ -20,6 +20,7 @@ import {
 import { detectEmergencyRedFlags, type SupportedLanguage } from './server/safety.ts';
 import { attachTelehealthSignaling, getTelehealthStats } from './server/signaling.ts';
 import { attachLiveVoiceBridge, getLiveVoiceStats } from './server/liveVoice.ts';
+import { attachEmailAuthRoutes, isResendConfigured } from './server/emailAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -199,6 +200,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'operational',
     geminiConfigured: isGeminiConfigured(),
+    resendConfigured: isResendConfigured(),
     primaryModel: 'gemini-4-hydrogen',
     ttsModel: 'gemini-3.8-flash-lite-tts',
     transcribeModel: 'gemini-3.5-transcribe',
@@ -213,6 +215,9 @@ app.get('/api/health', (_req, res) => {
     },
   });
 });
+
+// 1b. Resend Email Authentication & User Data Routes
+attachEmailAuthRoutes(app);
 
 // 2. Medi AI Intelligent Medical Chatbot
 app.post('/api/ai/chat', aiLimiter, async (req, res) => {
