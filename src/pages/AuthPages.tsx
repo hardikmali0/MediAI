@@ -11,7 +11,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { activeFirebaseProjectId } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import type { PageRoute } from '../types/medical';
 import { MediAILogo } from '../components/MediAILogo';
@@ -171,7 +171,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
     }
   };
 
-  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${activeFirebaseProjectId}/authentication/settings`;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between p-4 sm:p-6">
@@ -214,7 +214,8 @@ export const AuthPages: React.FC<AuthPagesProps> = ({ mode, onNavigate }) => {
                 <p className="text-amber-900 leading-relaxed">
                   Google Sign-In requires the current app domain to be listed under{' '}
                   <strong>Authentication → Settings → Authorized domains</strong> in your Firebase project (
-                  <span className="font-mono">{firebaseConfig.projectId}</span>).
+                  <span className="font-mono">{activeFirebaseProjectId}</span>). If you deployed externally (e.g., Vercel) and cannot edit this project, set your own{' '}
+                  <span className="font-mono">VITE_FIREBASE_*</span> environment variables and redeploy.
                 </p>
               </div>
             </div>
