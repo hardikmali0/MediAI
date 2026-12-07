@@ -1,19 +1,12 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Globe, HelpCircle, KeyRound, Settings } from 'lucide-react';
+import { CheckCircle2, Globe, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createSupportTicket } from '../lib/firestore';
 import { LANGUAGE_LABELS } from '../lib/i18n';
 import type { SupportedLanguage, SupportTicketItem } from '../types/medical';
 
 export const SettingsPage: React.FC = () => {
-  const { user, profile, language, setLanguage, requestPasswordReset, completePasswordReset } =
-    useAuth();
-  const [resetSent, setResetSent] = useState(false);
-  const [resetMessage, setResetMessage] = useState<string | null>(null);
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [resetCode, setResetCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [resetting, setResetting] = useState(false);
+  const { user, profile, language, setLanguage } = useAuth();
 
   // Support ticket form
   const [subject, setSubject] = useState('');
@@ -23,47 +16,8 @@ export const SettingsPage: React.FC = () => {
   const [ticketSuccess, setTicketSuccess] = useState<string | null>(null);
   const [ticketError, setTicketError] = useState<string | null>(null);
 
-  const handlePasswordReset = async () => {
-    if (!user?.email) return;
-    setResetError(null);
-    setResetMessage(null);
-    setResetting(true);
-    try {
-      const res = await requestPasswordReset(user.email);
-      setResetSent(true);
-      setResetMessage(res.message);
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Unable to send password reset code.');
-    } finally {
-      setResetting(false);
-    }
-  };
-
-  const handleCompleteReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user?.email) return;
-    setResetError(null);
-    setResetting(true);
-    try {
-      const res = await completePasswordReset(user.email, resetCode, newPassword);
-      setResetSent(false);
-      setResetCode('');
-      setNewPassword('');
-      setResetMessage(res.message);
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Unable to update password.');
-    } finally {
-      setResetting(false);
-    }
-  };
-
   const handleTicketSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    if (!user.emailVerified) {
-      setTicketError('Please verify your email address before submitting support requests.');
-      return;
-    }
     setSubmitting(true);
     setTicketError(null);
     setTicketSuccess(null);
@@ -77,7 +31,7 @@ export const SettingsPage: React.FC = () => {
       );
       setSubject('');
       setMessage('');
-      setTicketSuccess('Support request submitted. Our administrators can now respond from the Support Desk.');
+      setTicketSuccess('Support request submitted. You can view and reply to it from the Admin Panel Support Desk.');
     } catch (err) {
       setTicketError(err instanceof Error ? err.message : 'Failed to submit support request.');
     } finally {
@@ -89,16 +43,16 @@ export const SettingsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-950">Account Settings & Support</h2>
+          <h2 className="text-xl font-bold text-slate-950">Workspace Settings & Support</h2>
           <p className="text-sm text-slate-600 mt-1">
-            Manage multilingual preferences, account credentials, and contact platform support.
+            Manage multilingual preferences, active workspace details, and platform support requests.
           </p>
         </div>
         <Settings className="w-6 h-6 text-[#0891B2] shrink-0" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Language & Account Security */}
+        {/* Language & Workspace Details */}
         <div className="space-y-6">
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex items-center gap-2">
@@ -126,71 +80,27 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
             <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#0891B2]" />
-              <h3 className="text-sm font-semibold text-slate-950">Authentication & Password Reset</h3>
+              <ShieldCheck className="w-4 h-4 text-[#0891B2]" />
+              <h3 className="text-sm font-semibold text-slate-950">Workspace Profile</h3>
             </div>
-            <div className="text-xs text-slate-600 space-y-1">
+            <div className="text-xs text-slate-600 space-y-1.5">
               <p>
-                Signed in email: <strong className="text-slate-900">{user?.email || '—'}</strong>
-              </p>
-              <p>
-                Verification status:{' '}
-                <strong className={user?.emailVerified ? 'text-emerald-700' : 'text-amber-700'}>
-                  {user?.emailVerified ? 'Verified' : 'Pending Email Verification'}
+                Active profile:{' '}
+                <strong className="text-slate-900">
+                  {profile?.fullName || user.displayName || 'MediAI Patient'}
                 </strong>
               </p>
+              <p>
+                Contact email:{' '}
+                <strong className="text-slate-900">{profile?.email || user.email || '—'}</strong>
+              </p>
+              <p>
+                Access mode:{' '}
+                <strong className="text-emerald-700">Direct Access (Patient & Admin Tools Ready)</strong>
+              </p>
             </div>
-            {resetMessage && (
-              <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">
-                {resetMessage}
-              </p>
-            )}
-            {resetError && (
-              <p className="text-xs text-red-700 bg-red-50 border border-red-200 p-2.5 rounded-lg">
-                {resetError}
-              </p>
-            )}
-            {resetSent ? (
-              <form onSubmit={handleCompleteReset} className="space-y-2.5 pt-1">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  required
-                  value={resetCode}
-                  onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="6-digit code from email"
-                  className="w-full px-3 py-2 text-xs font-mono tracking-widest border border-slate-300 rounded-lg"
-                />
-                <input
-                  type="password"
-                  minLength={6}
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="New password (min 6 characters)"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-                <button
-                  type="submit"
-                  disabled={resetting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0891B2] hover:bg-[#0E7490] disabled:opacity-50 rounded-lg"
-                >
-                  {resetting ? 'Updating...' : 'Update Password'}
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={handlePasswordReset}
-                className="px-4 py-2 text-xs font-semibold text-[#0B1F3A] bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-lg"
-              >
-                {resetting ? 'Sending...' : 'Send Password Reset Code'}
-              </button>
-            )}
           </div>
         </div>
 

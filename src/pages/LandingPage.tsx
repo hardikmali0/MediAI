@@ -44,7 +44,7 @@ const FAQS = [
 ];
 
 export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
-  const { language, setLanguage, user } = useAuth();
+  const { language, setLanguage } = useAuth();
   const t = TRANSLATIONS[language];
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -53,7 +53,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
   const [vaultImgFailed, setVaultImgFailed] = useState(false);
 
   const handleGetStarted = () => {
-    onNavigate(user ? 'dashboard' : 'register');
+    onNavigate('dashboard');
   };
 
   return (
@@ -95,7 +95,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               onClick={handleGetStarted}
               className="px-4 py-2 text-sm font-semibold text-white bg-[#0B1F3A] hover:bg-[#13315C] rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              {user ? t.nav.dashboard : t.landing.primaryCta}
+              {t.nav.dashboard}
             </button>
           </div>
         </div>
@@ -156,15 +156,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                   >
                     {t.landing.secondaryCta}
                   </a>
-                  {!user && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('login')}
-                      className="px-4 py-3 text-sm font-medium text-slate-600 hover:text-[#0B1F3A] transition-colors whitespace-nowrap"
-                    >
-                      {t.nav.signIn}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('admin')}
+                    className="px-4 py-3 text-sm font-medium text-slate-600 hover:text-[#0B1F3A] transition-colors whitespace-nowrap"
+                  >
+                    Admin Panel
+                  </button>
                 </div>
               </div>
 
@@ -516,11 +514,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             <p className="text-xs text-slate-500">{t.tagline}</p>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs text-slate-600">
-            <button type="button" onClick={() => onNavigate('login')} className="hover:text-slate-950">
-              Sign In
+            <button type="button" onClick={() => onNavigate('dashboard')} className="hover:text-slate-950">
+              Patient Dashboard
             </button>
-            <button type="button" onClick={() => onNavigate('register')} className="hover:text-slate-950">
-              Create Account
+            <button type="button" onClick={() => onNavigate('admin')} className="hover:text-slate-950">
+              Admin Panel
             </button>
             <a href="#privacy" className="hover:text-slate-950">
               Privacy Policy

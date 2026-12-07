@@ -4,8 +4,6 @@ export type RiskLevel = 'low' | 'moderate' | 'urgent' | 'emergency';
 
 export type PageRoute =
   | 'landing'
-  | 'login'
-  | 'register'
   | 'dashboard'
   | 'chatbot'
   | 'symptom-checker'

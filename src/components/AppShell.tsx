@@ -3,13 +3,12 @@ import {
   Activity,
   Calendar,
   FileSearch,
-  FileText,
   Film,
   FolderHeart,
   History,
+  Home,
   Image as ImageIcon,
   LayoutDashboard,
-  LogOut,
   Menu,
   MessageSquareHeart,
   Mic,
@@ -92,9 +91,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onNavigate,
   children,
 }) => {
-  const { user, profile, isAdmin, language, setLanguage, logout, resendVerificationEmail, refreshUserStatus } = useAuth();
+  const { user, profile, isAdmin, language, setLanguage } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const t = TRANSLATIONS[language];
 
   const handleSelectRoute = (route: PageRoute) => {
@@ -185,11 +183,11 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => logout()}
+          onClick={() => handleSelectRoute('landing')}
           className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors whitespace-nowrap"
         >
-          <LogOut className="w-3.5 h-3.5" />
-          {t.nav.signOut}
+          <Home className="w-3.5 h-3.5" />
+          Back to Home
         </button>
       </div>
     </div>
@@ -284,42 +282,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
         </header>
-
-        {/* Email Verification Notice (when registered via email/password and unverified) */}
-        {user && !user.emailVerified && (
-          <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
-            <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>
-                Please verify your email address ({user.email}) to unlock cloud saving for medical records and analyses.
-                {verifyNotice ? ` ${verifyNotice}` : ''}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await resendVerificationEmail();
-                    setVerifyNotice('Verification email sent.');
-                  } catch {
-                    setVerifyNotice('Could not send email right now.');
-                  }
-                }}
-                className="px-2.5 py-1 font-medium text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100 whitespace-nowrap"
-              >
-                Resend Email
-              </button>
-              <button
-                type="button"
-                onClick={() => refreshUserStatus()}
-                className="px-2.5 py-1 font-medium text-white bg-[#0B1F3A] rounded-md hover:bg-[#13315C] whitespace-nowrap"
-              >
-                I Verified
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Main Content Viewport */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1320px] w-full mx-auto">
