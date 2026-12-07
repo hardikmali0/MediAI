@@ -10,22 +10,41 @@ const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
-function getApiKey(): string {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key || key === 'MY_GEMINI_API_KEY') {
+function readEnvSecret(...names: string[]): string | null {
+  for (const name of names) {
+    const raw = process.env[name];
+    if (!raw) continue;
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+    if (cleaned && cleaned !== 'MY_GEMINI_API_KEY') {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+export function resolveGeminiApiKey(): string {
+  const key = readEnvSecret(
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'API_KEY'
+  );
+  if (!key) {
     throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Please configure it in Settings > Secrets.'
+      'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your hosting Environment Variables (for Vercel: Project Settings → Environment Variables, then redeploy) or in AI Studio Settings → Secrets.'
     );
   }
   return key;
 }
 
 let cachedAi: GoogleGenAI | null = null;
+let cachedAiKey: string | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
+let cachedTtsAiKey: string | null = null;
 
 export function getAiClient(): GoogleGenAI {
-  const apiKey = getApiKey();
-  if (!cachedAi) {
+  const apiKey = resolveGeminiApiKey();
+  if (!cachedAi || cachedAiKey !== apiKey) {
     cachedAi = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -34,13 +53,14 @@ export function getAiClient(): GoogleGenAI {
         },
       },
     });
+    cachedAiKey = apiKey;
   }
   return cachedAi;
 }
 
 export function getTtsClient(): GoogleGenAI {
-  const apiKey = getApiKey();
-  if (!cachedTtsAi) {
+  const apiKey = resolveGeminiApiKey();
+  if (!cachedTtsAi || cachedTtsAiKey !== apiKey) {
     cachedTtsAi = new GoogleGenAI({
       apiKey,
       apiVersion: 'v1beta',
@@ -50,13 +70,19 @@ export function getTtsClient(): GoogleGenAI {
         },
       },
     });
+    cachedTtsAiKey = apiKey;
   }
   return cachedTtsAi;
 }
 
 export function isGeminiConfigured(): boolean {
-  const key = process.env.GEMINI_API_KEY;
-  return Boolean(key && key !== 'MY_GEMINI_API_KEY' && key.trim().length > 10);
+  const key = readEnvSecret(
+    'GEMINI_API_KEY',
+    'GOOGLE_API_KEY',
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'API_KEY'
+  );
+  return Boolean(key && key.length > 10);
 }
 
 function shouldTryFallbackModel(err: unknown): boolean {

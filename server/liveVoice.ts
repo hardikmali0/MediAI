@@ -9,6 +9,7 @@ import {
   getLanguageDirective,
   type SupportedLanguage,
 } from './safety.ts';
+import { resolveGeminiApiKey } from './gemini.ts';
 
 const LIVE_VOICE_MODEL = 'gemini-4-live';
 const ALLOWED_VOICES = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'] as const;
@@ -18,15 +19,11 @@ const MAX_CONCURRENT_SESSIONS_PER_IP = 4;
 const MAX_SESSION_DURATION_MS = 15 * 60 * 1000;
 
 let cachedLiveAi: GoogleGenAI | null = null;
+let cachedLiveAiKey: string | null = null;
 
 function getLiveAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Please configure it in Settings > Secrets.'
-    );
-  }
-  if (!cachedLiveAi) {
+  const apiKey = resolveGeminiApiKey();
+  if (!cachedLiveAi || cachedLiveAiKey !== apiKey) {
     // Dedicated module-scope liveAi client with v1beta (required for BidiGenerateContent / Live API)
     cachedLiveAi = new GoogleGenAI({
       apiKey,
@@ -37,6 +34,7 @@ function getLiveAiClient(): GoogleGenAI {
         },
       },
     });
+    cachedLiveAiKey = apiKey;
   }
   return cachedLiveAi;
 }
