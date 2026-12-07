@@ -4,6 +4,13 @@ import {
   getLanguageDirective,
   type SupportedLanguage,
 } from './safety.ts';
+import {
+  generateAnthropicJsonText,
+  getPrimaryClaudeModel,
+  isAnthropicConfigured,
+  normalizeImageMimeType,
+  type AnthropicContentBlock,
+} from './anthropic.ts';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
@@ -41,6 +48,10 @@ function lookupGeminiApiKey(): { key: string | null; isPlaceholder: boolean } {
       sawPlaceholder = true;
       continue;
     }
+    // Keys starting with sk- belong to Anthropic/BluesMinds/OpenAI gateways, not Gemini (AIza...)
+    if (cleaned.startsWith('sk-')) {
+      continue;
+    }
     return { key: cleaned, isPlaceholder: false };
   }
   return { key: null, isPlaceholder: sawPlaceholder };
@@ -51,14 +62,36 @@ export function resolveGeminiApiKey(): string {
   if (!key) {
     if (isPlaceholder) {
       throw new Error(
-        'GEMINI_API_KEY is still set to the placeholder "MY_GEMINI_API_KEY". Replace it with your real Gemini API key (starting with AIza...) in Vercel → Settings → Environment Variables, then Redeploy.'
+        'GEMINI_API_KEY is still set to the placeholder "MY_GEMINI_API_KEY". Add ANTHROPIC_API_KEY (Claude) or a real GEMINI_API_KEY in Vercel → Settings → Environment Variables, then Redeploy.'
       );
     }
     throw new Error(
-      'GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY (starting with AIza...) in Vercel → Project Settings → Environment Variables, select Production & Preview, Save, and then click Redeploy.'
+      'No AI API key is configured on this server. Add ANTHROPIC_API_KEY (for Claude Opus 5.5) or GEMINI_API_KEY in Vercel → Project Settings → Environment Variables, select Production & Preview, Save, and then click Redeploy.'
     );
   }
   return key;
+}
+
+export function getActiveAiProvider(): 'anthropic' | 'gemini' | 'none' {
+  const forced = process.env.AI_PROVIDER?.trim().toLowerCase();
+  const hasAnthropic = isAnthropicConfigured();
+  const hasGemini = isGeminiConfigured();
+
+  if (forced === 'anthropic' && hasAnthropic) return 'anthropic';
+  if (forced === 'gemini' && hasGemini) return 'gemini';
+  if (hasAnthropic && !hasGemini) return 'anthropic';
+  if (hasGemini) return 'gemini';
+  return 'none';
+}
+
+export function getActivePrimaryModel(): string {
+  const provider = getActiveAiProvider();
+  if (provider === 'anthropic') return getPrimaryClaudeModel();
+  return GEMINI_MODEL;
+}
+
+export function isAnyAiConfigured(): boolean {
+  return isGeminiConfigured() || isAnthropicConfigured();
 }
 
 let cachedAi: GoogleGenAI | null = null;
@@ -186,10 +219,19 @@ async function generateWithModelFallback(
 
 function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
   if (!raw) return fallback;
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   try {
-    const cleaned = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
     return JSON.parse(cleaned) as T;
   } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        return fallback;
+      }
+    }
     return fallback;
   }
 }
@@ -218,7 +260,6 @@ export async function runMedicalChat(params: {
   language: SupportedLanguage;
   patientContext?: string;
 }): Promise<ChatAnalysisOutput> {
-  const ai = getAiClient();
   const historyText = params.history
     .slice(-8)
     .map((h) => `${h.role === 'user' ? 'Patient' : 'Medi AI'}: ${h.content}`)
@@ -233,11 +274,33 @@ export async function runMedicalChat(params: {
     .filter(Boolean)
     .join('\n\n');
 
-  const response = await generateWithModelFallback(ai, {
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
+
+  if (getActiveAiProvider() === 'anthropic') {
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: prompt,
+      jsonShapeHint: `{
+  "medicalAssessment": "string",
+  "symptomsIdentified": ["string"],
+  "possibleCauses": ["string"],
+  "riskAssessment": "string",
+  "riskLevel": "low | moderate | urgent | emergency",
+  "recommendedNextSteps": ["string"],
+  "medicalSpecialist": "string",
+  "importantWarning": "string",
+  "followUpQuestions": ["string"],
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const response = await generateWithModelFallback(ai, {
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -302,9 +365,11 @@ export async function runMedicalChat(params: {
         },
       },
     });
+    rawText = response.text;
+  }
 
-  const parsed = safeJsonParse<ChatAnalysisOutput>(response.text, {
-    medicalAssessment: response.text || 'Unable to generate a structured response.',
+  const parsed = safeJsonParse<ChatAnalysisOutput>(rawText, {
+    medicalAssessment: rawText || 'Unable to generate a structured response.',
     symptomsIdentified: [],
     possibleCauses: [],
     riskAssessment: 'Unable to determine concern level automatically; consult a doctor.',
@@ -348,7 +413,6 @@ export async function runSymptomAssessment(params: {
   medicalHistory: string;
   language: SupportedLanguage;
 }): Promise<SymptomAssessmentOutput> {
-  const ai = getAiClient();
   const prompt = `Patient Symptom Intake:
 - Selected symptoms: ${params.symptoms.join(', ') || 'None selected'}
 - Additional description: ${params.freeText || 'None provided'}
@@ -361,11 +425,35 @@ export async function runSymptomAssessment(params: {
 
 Provide a conservative preliminary symptom assessment following strict clinical safety principles.`;
 
-  const response = await generateWithModelFallback(ai, {
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\nUse conservative triage guidance. Never claim certainty or rule out serious conditions.\n\n${getLanguageDirective(params.language)}`,
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\nUse conservative triage guidance. Never claim certainty or rule out serious conditions.\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
+
+  if (getActiveAiProvider() === 'anthropic') {
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: prompt,
+      jsonShapeHint: `{
+  "summary": "string",
+  "symptomsReported": ["string"],
+  "possibleExplanations": ["string"],
+  "riskIndicators": ["string"],
+  "riskLevel": "low | moderate | urgent | emergency",
+  "attentionLevel": "string",
+  "recommendedSpecialist": "string",
+  "doctorQuestions": ["string"],
+  "nextSteps": ["string"],
+  "warningSigns": "string",
+  "limitations": "string",
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const response = await generateWithModelFallback(ai, {
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -400,9 +488,11 @@ Provide a conservative preliminary symptom assessment following strict clinical 
         },
       },
     });
+    rawText = response.text;
+  }
 
-  const parsed = safeJsonParse<SymptomAssessmentOutput>(response.text, {
-    summary: response.text || 'Assessment generated.',
+  const parsed = safeJsonParse<SymptomAssessmentOutput>(rawText, {
+    summary: rawText || 'Assessment generated.',
     symptomsReported: params.symptoms,
     possibleExplanations: [],
     riskIndicators: [],
@@ -442,8 +532,6 @@ export async function runMedicalImageAnalysis(params: {
   history: string;
   language: SupportedLanguage;
 }): Promise<MultimodalAnalysisOutput> {
-  const ai = getAiClient();
-
   const categoryInstructions: Record<string, string> = {
     skin: 'Category: Skin photograph. Describe visible surface features (redness, swelling, rash pattern, discoloration, acne, visible irritation, wound/lesion traits). NEVER diagnose skin cancer or dermatologic disease conclusively. Recommend dermatological evaluation when appropriate.',
     xray: 'Category: X-ray image (chest, bone, or joint). Describe visible anatomical structures and areas that may warrant professional radiological review. NEVER declare an X-ray clinically normal or definitively abnormal.',
@@ -463,16 +551,47 @@ CRITICAL CONSTRAINTS:
 - Explicitly note image-quality, lighting, angle, single-frame, and missing-clinical-exam limitations.
 - If the uploaded image does not appear to be a clear medical/clinical image for this category, state that transparently in observations and limitations.`;
 
-  const response = await generateWithModelFallback(ai, {
-    contents: {
-      parts: [
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
+
+  if (getActiveAiProvider() === 'anthropic') {
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: [
+        {
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: normalizeImageMimeType(params.mimeType),
+            data: params.base64Data,
+          },
+        },
+        { type: 'text', text: prompt },
+      ],
+      jsonShapeHint: `{
+  "summary": "string",
+  "observations": "string",
+  "possibleExplanations": "string",
+  "limitations": "string",
+  "warningSigns": "string",
+  "nextSteps": "string",
+  "specialist": "string",
+  "riskLevel": "low | moderate | urgent | emergency",
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const response = await generateWithModelFallback(ai, {
+      contents: {
+        parts: [
           { inlineData: { mimeType: params.mimeType, data: params.base64Data } },
           { text: prompt },
         ],
       },
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -501,9 +620,11 @@ CRITICAL CONSTRAINTS:
         },
       },
     });
+    rawText = response.text;
+  }
 
-  const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
-    summary: response.text || 'Image review completed.',
+  const parsed = safeJsonParse<MultimodalAnalysisOutput>(rawText, {
+    summary: rawText || 'Image review completed.',
     observations: 'Unable to parse structured observations.',
     possibleExplanations: 'Consult a qualified clinician for visual interpretation.',
     limitations: 'Single 2D image cannot substitute for clinical examination or radiology review.',
@@ -526,8 +647,6 @@ export async function runMedicalVideoAnalysis(params: {
   symptoms: string;
   language: SupportedLanguage;
 }): Promise<MultimodalAnalysisOutput> {
-  const ai = getAiClient();
-
   const prompt = `Video-Based Medical Observation Request
 Assessment focus: ${params.category}
 Number of sequential representative video frames provided: ${params.frames.length}
@@ -540,18 +659,50 @@ CRITICAL CONSTRAINTS:
 - NEVER provide emergency clearance based on video analysis.
 - NEVER output invented confidence percentages.`;
 
-  const parts = [
-    ...params.frames.map((frame) => ({
-      inlineData: { mimeType: frame.mimeType, data: frame.data },
-    })),
-    { text: prompt },
-  ];
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
 
-  const response = await generateWithModelFallback(ai, {
-    contents: { parts },
-    config: {
+  if (getActiveAiProvider() === 'anthropic') {
+    const blocks: AnthropicContentBlock[] = [
+      ...params.frames.map((frame) => ({
+        type: 'image' as const,
+        source: {
+          type: 'base64' as const,
+          media_type: normalizeImageMimeType(frame.mimeType),
+          data: frame.data,
+        },
+      })),
+      { type: 'text', text: prompt },
+    ];
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: blocks,
+      jsonShapeHint: `{
+  "summary": "string",
+  "observations": "string",
+  "possibleExplanations": "string",
+  "limitations": "string",
+  "warningSigns": "string",
+  "nextSteps": "string",
+  "specialist": "string",
+  "riskLevel": "low | moderate | urgent | emergency",
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const parts = [
+      ...params.frames.map((frame) => ({
+        inlineData: { mimeType: frame.mimeType, data: frame.data },
+      })),
+      { text: prompt },
+    ];
+
+    const response = await generateWithModelFallback(ai, {
+      contents: { parts },
+      config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -580,9 +731,11 @@ CRITICAL CONSTRAINTS:
         },
       },
     });
+    rawText = response.text;
+  }
 
-  const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
-    summary: response.text || 'Video frame observation completed.',
+  const parsed = safeJsonParse<MultimodalAnalysisOutput>(rawText, {
+    summary: rawText || 'Video frame observation completed.',
     observations: 'Unable to parse structured observations.',
     possibleExplanations: 'Consult a clinician for movement or visual assessment.',
     limitations: 'Video frame analysis is limited by lighting, angle, frame sampling, and lack of physical exam.',
@@ -628,8 +781,6 @@ export async function runMedicalReportAnalysis(params: {
   notes: string;
   language: SupportedLanguage;
 }): Promise<MedicalReportOutput> {
-  const ai = getAiClient();
-
   const prompt = `Medical Document & Laboratory Report Analysis Request
 User-selected report type: ${params.reportType || 'General Medical Document'}
 Patient notes: ${params.notes || 'None provided'}
@@ -642,18 +793,74 @@ INSTRUCTIONS:
 5. Clearly list any blurry, missing, or unreadable sections in missingOrUnreadable.
 6. Emphasize that lab values must always be interpreted alongside symptoms, medical history, and a licensed doctor's clinical judgment.`;
 
-  const contentPart =
-    params.mimeType === 'text/plain'
-      ? { text: `Uploaded Report Text:\n${Buffer.from(params.base64Data, 'base64').toString('utf8')}` }
-      : { inlineData: { mimeType: params.mimeType, data: params.base64Data } };
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
 
-  const response = await generateWithModelFallback(ai, {
-    contents: {
-      parts: [contentPart, { text: prompt }],
-    },
+  if (getActiveAiProvider() === 'anthropic') {
+    const docBlock: AnthropicContentBlock =
+      params.mimeType === 'text/plain'
+        ? {
+            type: 'text',
+            text: `Uploaded Report Text:\n${Buffer.from(params.base64Data, 'base64').toString('utf8')}`,
+          }
+        : params.mimeType === 'application/pdf'
+        ? {
+            type: 'document',
+            source: {
+              type: 'base64',
+              media_type: 'application/pdf',
+              data: params.base64Data,
+            },
+          }
+        : {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: normalizeImageMimeType(params.mimeType),
+              data: params.base64Data,
+            },
+          };
+
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: [docBlock, { type: 'text', text: prompt }],
+      maxTokens: 3200,
+      jsonShapeHint: `{
+  "summary": "string",
+  "reportCategory": "string",
+  "structuredRows": [
+    {
+      "testName": "string",
+      "patientValue": "string",
+      "referenceRange": "string",
+      "reportStatus": "Normal | High | Low | Borderline | Not Stated",
+      "explanation": "string"
+    }
+  ],
+  "abnormalHighlights": "string",
+  "missingOrUnreadable": "string",
+  "possibleExplanations": "string",
+  "warningSigns": "string",
+  "nextSteps": "string",
+  "specialist": "string",
+  "riskLevel": "low | moderate | urgent | emergency",
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const contentPart =
+      params.mimeType === 'text/plain'
+        ? { text: `Uploaded Report Text:\n${Buffer.from(params.base64Data, 'base64').toString('utf8')}` }
+        : { inlineData: { mimeType: params.mimeType, data: params.base64Data } };
+
+    const response = await generateWithModelFallback(ai, {
+      contents: {
+        parts: [contentPart, { text: prompt }],
+      },
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -699,9 +906,11 @@ INSTRUCTIONS:
         },
       },
     });
+    rawText = response.text;
+  }
 
-  const parsed = safeJsonParse<MedicalReportOutput>(response.text, {
-    summary: response.text || 'Report analyzed.',
+  const parsed = safeJsonParse<MedicalReportOutput>(rawText, {
+    summary: rawText || 'Report analyzed.',
     reportCategory: params.reportType || 'Medical Report',
     structuredRows: [],
     abnormalHighlights: 'No structured values extracted.',
@@ -735,7 +944,6 @@ export async function runMedicationEducation(params: {
   dosage?: string;
   language: SupportedLanguage;
 }): Promise<MedicationEducationOutput> {
-  const ai = getAiClient();
   const prompt = `Provide general, patient-friendly educational information about the medicine: "${params.medicationName}"${params.dosage ? ` (user noted dosage on their prescription: ${params.dosage})` : ''}.
 
 STRICT RULES:
@@ -743,11 +951,30 @@ STRICT RULES:
 - NEVER prescribe, adjust, substitute, or recommend stopping any dosage.
 - Clearly distinguish this AI-generated educational overview from the user's actual prescription.`;
 
-  const response = await generateWithModelFallback(ai, {
-    contents: prompt,
-    config: {
+  const systemInstruction = `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`;
+  let rawText: string | undefined;
+
+  if (getActiveAiProvider() === 'anthropic') {
+    rawText = await generateAnthropicJsonText({
+      systemInstruction,
+      userContent: prompt,
+      jsonShapeHint: `{
+  "medicationName": "string",
+  "purpose": "string",
+  "commonSideEffects": ["string"],
+  "commonPrecautions": ["string"],
+  "interactionsToReview": ["string"],
+  "whenToSeekCare": "string",
+  "disclaimer": "string"
+}`,
+    });
+  } else {
+    const ai = getAiClient();
+    const response = await generateWithModelFallback(ai, {
+      contents: prompt,
+      config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -772,8 +999,10 @@ STRICT RULES:
         },
       },
     });
+    rawText = response.text;
+  }
 
-  return safeJsonParse<MedicationEducationOutput>(response.text, {
+  return safeJsonParse<MedicationEducationOutput>(rawText, {
     medicationName: params.medicationName,
     purpose: 'General medication reference unavailable; please consult your pharmacist.',
     commonSideEffects: [],

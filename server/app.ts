@@ -4,6 +4,9 @@ import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import {
+  getActiveAiProvider,
+  getActivePrimaryModel,
+  isAnyAiConfigured,
   isGeminiConfigured,
   runGeminiTranscribe,
   runGeminiTts,
@@ -14,6 +17,7 @@ import {
   runMedicationEducation,
   runSymptomAssessment,
 } from './gemini.ts';
+import { getAnthropicBaseUrl, isAnthropicConfigured } from './anthropic.ts';
 import { detectEmergencyRedFlags, type SupportedLanguage } from './safety.ts';
 import { getTelehealthStats } from './signaling.ts';
 import { getLiveVoiceStats } from './liveVoice.ts';
@@ -151,7 +155,12 @@ function formatApiError(err: unknown): { status: number; message: string } {
         'MediAI is temporarily experiencing high demand. Please wait a few seconds and send your question again.',
     };
   }
-  if (raw.includes('GEMINI_API_KEY is ')) {
+  if (
+    raw.includes('GEMINI_API_KEY is ') ||
+    raw.includes('ANTHROPIC_API_KEY is ') ||
+    raw.includes('No AI API key is configured') ||
+    raw.includes('Claude API authentication failed')
+  ) {
     return { status: 503, message: raw };
   }
   // Avoid leaking raw JSON blobs from upstream SDK errors
@@ -211,9 +220,13 @@ export function createExpressApp(): express.Express {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'operational',
+      aiConfigured: isAnyAiConfigured(),
+      activeProvider: getActiveAiProvider(),
+      anthropicConfigured: isAnthropicConfigured(),
       geminiConfigured: isGeminiConfigured(),
       resendConfigured: isResendConfigured(),
-      primaryModel: process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen',
+      primaryModel: getActivePrimaryModel(),
+      anthropicBaseUrl: isAnthropicConfigured() ? getAnthropicBaseUrl() : null,
       ttsModel: 'gemini-3.8-flash-lite-tts',
       transcribeModel: 'gemini-3.5-transcribe',
       rateLimitPer15Min: 60,
