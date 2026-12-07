@@ -10,28 +10,52 @@ const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
-function readEnvSecret(...names: string[]): string | null {
-  for (const name of names) {
-    const raw = process.env[name];
-    if (!raw) continue;
-    const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
-    if (cleaned && cleaned !== 'MY_GEMINI_API_KEY') {
-      return cleaned;
+const GEMINI_KEY_ENV_ALIASES = [
+  'GEMINI_API_KEY',
+  'GOOGLE_GEMINI_API_KEY',
+  'GOOGLE_GENERATIVE_AI_API_KEY',
+  'GEMINI_KEY',
+  'GENAI_API_KEY',
+  'GOOGLE_API_KEY',
+  'VITE_GEMINI_API_KEY',
+  'NEXT_PUBLIC_GEMINI_API_KEY',
+  'REACT_APP_GEMINI_API_KEY',
+  'API_KEY',
+] as const;
+
+function lookupGeminiApiKey(): { key: string | null; isPlaceholder: boolean } {
+  const normalizedEnv = new Map<string, string>();
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === 'string') {
+      normalizedEnv.set(k.trim().toUpperCase(), v);
     }
   }
-  return null;
+
+  let sawPlaceholder = false;
+  for (const alias of GEMINI_KEY_ENV_ALIASES) {
+    const raw = normalizedEnv.get(alias);
+    if (!raw) continue;
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+    if (!cleaned) continue;
+    if (cleaned === 'MY_GEMINI_API_KEY' || cleaned.toLowerCase().includes('your_gemini')) {
+      sawPlaceholder = true;
+      continue;
+    }
+    return { key: cleaned, isPlaceholder: false };
+  }
+  return { key: null, isPlaceholder: sawPlaceholder };
 }
 
 export function resolveGeminiApiKey(): string {
-  const key = readEnvSecret(
-    'GEMINI_API_KEY',
-    'GOOGLE_API_KEY',
-    'GOOGLE_GENERATIVE_AI_API_KEY',
-    'API_KEY'
-  );
+  const { key, isPlaceholder } = lookupGeminiApiKey();
   if (!key) {
+    if (isPlaceholder) {
+      throw new Error(
+        'GEMINI_API_KEY is still set to the placeholder "MY_GEMINI_API_KEY". Replace it with your real Gemini API key (starting with AIza...) in Vercel → Settings → Environment Variables, then Redeploy.'
+      );
+    }
     throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your hosting Environment Variables (for Vercel: Project Settings → Environment Variables, then redeploy) or in AI Studio Settings → Secrets.'
+      'GEMINI_API_KEY is not configured on this server. Add GEMINI_API_KEY (starting with AIza...) in Vercel → Project Settings → Environment Variables, select Production & Preview, Save, and then click Redeploy.'
     );
   }
   return key;
@@ -76,12 +100,7 @@ export function getTtsClient(): GoogleGenAI {
 }
 
 export function isGeminiConfigured(): boolean {
-  const key = readEnvSecret(
-    'GEMINI_API_KEY',
-    'GOOGLE_API_KEY',
-    'GOOGLE_GENERATIVE_AI_API_KEY',
-    'API_KEY'
-  );
+  const { key } = lookupGeminiApiKey();
   return Boolean(key && key.length > 10);
 }
 

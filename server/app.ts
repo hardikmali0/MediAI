@@ -151,7 +151,7 @@ function formatApiError(err: unknown): { status: number; message: string } {
         'MediAI is temporarily experiencing high demand. Please wait a few seconds and send your question again.',
     };
   }
-  if (raw.includes('GEMINI_API_KEY is not configured')) {
+  if (raw.includes('GEMINI_API_KEY is ')) {
     return { status: 503, message: raw };
   }
   // Avoid leaking raw JSON blobs from upstream SDK errors
