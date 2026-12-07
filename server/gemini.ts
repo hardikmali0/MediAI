@@ -5,7 +5,8 @@ import {
   type SupportedLanguage,
 } from './safety.ts';
 
-const GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
@@ -58,7 +59,22 @@ export function isGeminiConfigured(): boolean {
   return Boolean(key && key !== 'MY_GEMINI_API_KEY' && key.trim().length > 10);
 }
 
-async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+function shouldTryFallbackModel(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('404') ||
+    msg.includes('not_found') ||
+    msg.includes('not found') ||
+    msg.includes('429') ||
+    msg.includes('resource_exhausted')
+  );
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 1): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -70,16 +86,57 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
         msg.includes('API_KEY_INVALID') ||
         msg.includes('PERMISSION_DENIED') ||
         msg.includes('400') ||
-        msg.includes('403')
+        msg.includes('403') ||
+        msg.includes('404') ||
+        msg.includes('NOT_FOUND')
       ) {
         throw err;
       }
       if (attempt < retries) {
-        await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+        await new Promise((resolve) => setTimeout(resolve, 450 * (attempt + 1)));
       }
     }
   }
   throw lastError;
+}
+
+type GenerateContentParams = Parameters<GoogleGenAI['models']['generateContent']>[0];
+type GenerateContentResult = Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
+
+async function generateWithModelFallback(
+  ai: GoogleGenAI,
+  params: Omit<GenerateContentParams, 'model'>,
+  primaryModel = GEMINI_MODEL
+): Promise<GenerateContentResult> {
+  try {
+    return await withRetry(
+      () =>
+        ai.models.generateContent({
+          ...params,
+          model: primaryModel,
+        }),
+      1
+    );
+  } catch (err) {
+    if (primaryModel === FALLBACK_GEMINI_MODEL || !shouldTryFallbackModel(err)) {
+      throw err;
+    }
+
+    const fallbackConfig = params.config ? { ...params.config } : undefined;
+    if (fallbackConfig && 'thinkingConfig' in fallbackConfig) {
+      delete fallbackConfig.thinkingConfig;
+    }
+
+    return await withRetry(
+      () =>
+        ai.models.generateContent({
+          ...params,
+          model: FALLBACK_GEMINI_MODEL,
+          ...(fallbackConfig ? { config: fallbackConfig } : {}),
+        }),
+      1
+    );
+  }
 }
 
 function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
@@ -131,12 +188,10 @@ export async function runMedicalChat(params: {
     .filter(Boolean)
     .join('\n\n');
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+  const response = await generateWithModelFallback(ai, {
+    contents: prompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -201,8 +256,7 @@ export async function runMedicalChat(params: {
           ],
         },
       },
-    })
-  );
+    });
 
   const parsed = safeJsonParse<ChatAnalysisOutput>(response.text, {
     medicalAssessment: response.text || 'Unable to generate a structured response.',
@@ -262,12 +316,10 @@ export async function runSymptomAssessment(params: {
 
 Provide a conservative preliminary symptom assessment following strict clinical safety principles.`;
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+  const response = await generateWithModelFallback(ai, {
+    contents: prompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\nUse conservative triage guidance. Never claim certainty or rule out serious conditions.\n\n${getLanguageDirective(params.language)}`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -302,8 +354,7 @@ Provide a conservative preliminary symptom assessment following strict clinical 
           ],
         },
       },
-    })
-  );
+    });
 
   const parsed = safeJsonParse<SymptomAssessmentOutput>(response.text, {
     summary: response.text || 'Assessment generated.',
@@ -367,11 +418,9 @@ CRITICAL CONSTRAINTS:
 - Explicitly note image-quality, lighting, angle, single-frame, and missing-clinical-exam limitations.
 - If the uploaded image does not appear to be a clear medical/clinical image for this category, state that transparently in observations and limitations.`;
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: {
-        parts: [
+  const response = await generateWithModelFallback(ai, {
+    contents: {
+      parts: [
           { inlineData: { mimeType: params.mimeType, data: params.base64Data } },
           { text: prompt },
         ],
@@ -406,8 +455,7 @@ CRITICAL CONSTRAINTS:
           ],
         },
       },
-    })
-  );
+    });
 
   const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
     summary: response.text || 'Image review completed.',
@@ -454,11 +502,9 @@ CRITICAL CONSTRAINTS:
     { text: prompt },
   ];
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: { parts },
-      config: {
+  const response = await generateWithModelFallback(ai, {
+    contents: { parts },
+    config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
         responseMimeType: 'application/json',
@@ -488,8 +534,7 @@ CRITICAL CONSTRAINTS:
           ],
         },
       },
-    })
-  );
+    });
 
   const parsed = safeJsonParse<MultimodalAnalysisOutput>(response.text, {
     summary: response.text || 'Video frame observation completed.',
@@ -557,12 +602,10 @@ INSTRUCTIONS:
       ? { text: `Uploaded Report Text:\n${Buffer.from(params.base64Data, 'base64').toString('utf8')}` }
       : { inlineData: { mimeType: params.mimeType, data: params.base64Data } };
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: {
-        parts: [contentPart, { text: prompt }],
-      },
+  const response = await generateWithModelFallback(ai, {
+    contents: {
+      parts: [contentPart, { text: prompt }],
+    },
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
@@ -610,8 +653,7 @@ INSTRUCTIONS:
           ],
         },
       },
-    })
-  );
+    });
 
   const parsed = safeJsonParse<MedicalReportOutput>(response.text, {
     summary: response.text || 'Report analyzed.',
@@ -656,11 +698,9 @@ STRICT RULES:
 - NEVER prescribe, adjust, substitute, or recommend stopping any dosage.
 - Clearly distinguish this AI-generated educational overview from the user's actual prescription.`;
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
+  const response = await generateWithModelFallback(ai, {
+    contents: prompt,
+    config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction: `${CORE_MEDICAL_SAFETY_SYSTEM_PROMPT}\n\n${getLanguageDirective(params.language)}`,
         responseMimeType: 'application/json',
@@ -686,8 +726,7 @@ STRICT RULES:
           ],
         },
       },
-    })
-  );
+    });
 
   return safeJsonParse<MedicationEducationOutput>(response.text, {
     medicationName: params.medicationName,
@@ -754,16 +793,17 @@ export async function runGeminiTranscribe(params: {
       ? 'Transcribe this spoken medical question accurately in Hinglish (Roman script).'
       : 'Transcribe this spoken medical question accurately in English (supporting Indian English accents).';
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: TRANSCRIBE_MODEL,
+  const response = await generateWithModelFallback(
+    ai,
+    {
       contents: {
         parts: [
           { inlineData: { mimeType: params.mimeType, data: params.base64Data } },
           { text: langHint },
         ],
       },
-    })
+    },
+    TRANSCRIBE_MODEL
   );
 
   return (response.text || '').trim();
